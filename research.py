@@ -104,25 +104,53 @@ def get_channel_analytics():
         print("Analytics endpoint not ready; continue without channel metrics:", str(exc)[:180])
         return {}
 
+
 def ask_gemini(prompt):
     url = ("https://generativelanguage.googleapis.com/v1beta/models/"
            + MODEL + ":generateContent?key=" + urllib.parse.quote(API_KEY))
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json",
-                             "maxOutputTokens": 2200}
+        "generationConfig": {
+            "temperature": 0.3,
+            "responseMimeType": "application/json",
+            "maxOutputTokens": 2200
+        }
     }
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"}, method="POST")
+
+    for attempt in range(1, 6):
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                raise RuntimeError(
+                    "Gemini API 錯誤：" + str(exc)[:350])
+            if attempt == 5:
+                raise RuntimeError(
+                    "Gemini 免費 API 重試 5 次仍失敗：" + str(exc)[:350])
+            wait = min(30 * (2 ** (attempt - 1)), 120)
+            print(f"Gemini 暫時不可用（HTTP {exc.code}），"
+                  f"{wait} 秒後重試，第 {attempt}/5 次")
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt == 5:
+                raise RuntimeError(
+                    "Gemini API 重試 5 次仍失敗：" + str(exc)[:350])
+            wait = min(30 * (2 ** (attempt - 1)), 120)
+            print(f"Gemini 網路暫時異常，{wait} 秒後重試")
+            time.sleep(wait)
+
     try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except Exception as exc:
-        raise RuntimeError("Gemini 免費 API 呼叫失敗；不會切換付費服務：" + str(exc)[:350])
-    text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-    return json.loads(text)
+        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+        return json.loads(text)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Gemini 回傳內容格式不正確：" + str(exc))
+
 
 def main():
     now_tw = datetime.now(timezone(timedelta(hours=8)))
