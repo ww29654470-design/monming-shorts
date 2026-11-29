@@ -261,21 +261,54 @@ scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請�
     if len(draft.get("title", "")) > 38:
         raise RuntimeError("標題太長，停止發布。")
 
-    allowed = {x["url"] for x in headlines}
-    allowed.update(
-        x["publisher_url"] for x in headlines if x.get("publisher_url")
-    )
-    allowed.update(x["url"] for x in stocks)
-    for source in draft.get("sources", []):
-        if source.get("url") not in allowed:
-            raise RuntimeError("引用網址不在本次來源清單，停止發布。")
-
     category = draft.get("category", "")
+
+    # 股票資料缺失或代號不符時，改做原創虛構短劇，不使用未查證行情。
+    if category == "股票數據":
+        ticker = draft.get("ticker", "")
+        market = next((x for x in stocks if x["symbol"] == ticker), None)
+
+        if not market:
+            print("股票行情不可用或代號不符，改做原創虛構短劇。")
+            fallback_prompt = """
+你是台灣繁體中文 YouTube Shorts 編劇。
+請只創作一則原創、明確虛構的爆笑短劇。
+不得使用股票、金融、新聞或真實人物題材。
+不得引用外部來源或捏造真實事件。
+只輸出 JSON：
+{
+ "category":"爆笑短劇",
+ "title":"繁體中文標題，最多38字",
+ "scenes":[{"text":"字幕，最多24字","visual":"自製動畫描述"}],
+ "description":"清楚標示為原創虛構短劇",
+ "tags":["Shorts","莫名知道"],
+ "sources":[],
+ "fact_checks":[],
+ "fictional":true,
+ "ticker":"",
+ "risk_notes":["原創虛構內容"]
+}
+必須有5至6段場景，第一段吸睛，最後一段邀請留言或追蹤。
+"""
+            draft = ask_gemini(fallback_prompt)
+            draft_model_used = MODEL_USED.get("last", MODEL)
+            category = draft.get("category", "")
+            scenes = draft.get("scenes")
+
+            if category != "爆笑短劇" or draft.get("fictional") is not True:
+                raise RuntimeError("備援短劇未通過虛構內容檢查，停止發布。")
+            if not isinstance(scenes, list) or not 5 <= len(scenes) <= 6:
+                raise RuntimeError("備援短劇場景格式不合格，停止發布。")
+            if len(draft.get("title", "")) > 38:
+                raise RuntimeError("備援短劇標題太長，停止發布。")
+
+    # 依最終題材進行來源與內容檢查。
     if category == "股票數據":
         ticker = draft.get("ticker", "")
         market = next((x for x in stocks if x["symbol"] == ticker), None)
         if not market:
-            raise RuntimeError("沒有取得該股票的最新行情，停止發布。")
+            raise RuntimeError("股票行情檢查失敗，停止發布。")
+
         draft["chart_values"] = market["values"]
         draft["ticker_name"] = market["name"]
         draft["data_date"] = market["values"][-1]["date"]
@@ -286,14 +319,25 @@ scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請�
             "claim": "最近交易日收盤價"
         }]
         draft["description"] = draft.get("description", "") + (
-            "\n行情來源：Yahoo Finance；資料可能延遲，僅供資訊參考，不構成投資建議。"
+            "\n行情來源：Yahoo Finance；資料可能延遲，"
+            "僅供資訊參考，不構成投資建議。"
         )
 
     elif category == "爆笑短劇":
         if draft.get("fictional") is not True:
             raise RuntimeError("爆笑短劇未標示虛構，停止發布。")
+        if draft.get("sources") not in ([], None):
+            raise RuntimeError("虛構短劇不可附加未核實來源，停止發布。")
 
     else:
+        allowed = {x["url"] for x in headlines}
+        allowed.update(
+            x["publisher_url"] for x in headlines if x.get("publisher_url")
+        )
+        for source in draft.get("sources", []):
+            if source.get("url") not in allowed:
+                raise RuntimeError("引用網址不在本次來源清單，停止發布。")
+
         source_names, source_domains = set(), set()
         for source in draft.get("sources", []):
             source_names.add(source.get("name", ""))
@@ -311,6 +355,7 @@ scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請�
             host = urllib.parse.urlparse(domain_url).netloc.lower()
             if host:
                 source_domains.add(host)
+
         if (
             len(source_names) < 2
             or len(source_domains) < 2
