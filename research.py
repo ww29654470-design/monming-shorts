@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # 莫名知道 v2：免費 RSS 研究 + Gemini 腳本 + 第二輪查核
-import os, re, json, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+import os, re, json, time, urllib.parse, urllib.request, urllib.error
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from html import unescape
@@ -8,9 +9,13 @@ from html import unescape
 OUT = "output"
 os.makedirs(OUT, exist_ok=True)
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
+# 只列官方定價頁列出免費層級的文字模型作備援；不會切換到付費服務。
+FREE_FALLBACK_MODELS = ["gemini-3.1-flash-lite"]
+MODEL_USED = {}
+
 if not API_KEY:
-    raise SystemExit("缺少 GEMINI_API_KEY。請在 GitHub Actions Secrets 新增 Gemini API Key。")
+    raise SystemExit("缺少 GEMINI_API_KEY。請在 GitHub Actions Secrets 設定 Gemini API Key。")
 
 def fetch(url, timeout=25):
     req = urllib.request.Request(url, headers={"User-Agent": "MoMingShorts/2.0"})
@@ -47,12 +52,7 @@ def parse_rss(url, limit=12):
         return []
 
 def get_headlines():
-    searches = [
-        "台灣 今日 熱門新聞",
-        "科技 AI 最新消息",
-        "奇聞 趣聞 有趣事件",
-        "台股 市場 今日",
-    ]
+    searches = ["台灣 今日 熱門新聞", "科技 AI 最新消息", "奇聞 趣聞 有趣事件", "台股 市場 今日"]
     items = []
     for query in searches:
         url = ("https://news.google.com/rss/search?q=" + urllib.parse.quote(query)
@@ -104,20 +104,8 @@ def get_channel_analytics():
         print("Analytics endpoint not ready; continue without channel metrics:", str(exc)[:180])
         return {}
 
-
 def ask_gemini(prompt):
-    
-FREE_FALLBACK_MODELS = [
-    "gemini-3.1-flash-lite",
-]
-
-MODEL_USED = {}
-
-def ask_gemini(prompt):
-    models = [MODEL] + [
-        m for m in FREE_FALLBACK_MODELS if m != MODEL
-    ]
-
+    models = [MODEL] + [m for m in FREE_FALLBACK_MODELS if m != MODEL]
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -126,78 +114,47 @@ def ask_gemini(prompt):
             "maxOutputTokens": 2200
         }
     }
-
     errors = []
-
     for model in models:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            + model + ":generateContent?key="
-            + urllib.parse.quote(API_KEY)
-        )
-
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               + model + ":generateContent?key=" + urllib.parse.quote(API_KEY))
         for attempt in range(1, 4):
+            request = urllib.request.Request(
+                url, data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST"
+            )
             try:
                 with urllib.request.urlopen(request, timeout=90) as response:
                     result = json.loads(response.read().decode("utf-8"))
-
                 text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
                 text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-
                 parsed = json.loads(text)
                 MODEL_USED["last"] = model
                 print("成功使用 Gemini 模型：" + model)
                 return parsed
-
             except urllib.error.HTTPError as exc:
                 errors.append(model + ": HTTP " + str(exc.code))
-
                 if exc.code in (401, 403):
-                    raise RuntimeError(
-                        "Gemini API 金鑰或權限錯誤：" + str(exc)
-                    )
-
+                    raise RuntimeError("Gemini API 金鑰或權限錯誤：" + str(exc))
                 if exc.code == 404:
                     print(model + " 不可用，切換備用模型。")
                     break
-
                 if exc.code not in (408, 429, 500, 502, 503, 504):
                     break
-
                 if attempt < 3:
                     wait = 20 * (2 ** (attempt - 1))
-                    print(
-                        f"{model} 暫時失敗，等待 {wait} 秒，"
-                        f"第 {attempt}/3 次"
-                    )
+                    print(f"{model} 暫時失敗，等待 {wait} 秒，第 {attempt}/3 次")
                     time.sleep(wait)
-
             except (urllib.error.URLError, TimeoutError) as exc:
                 errors.append(model + ": " + str(exc)[:150])
-
                 if attempt < 3:
                     wait = 20 * (2 ** (attempt - 1))
                     print(f"網路異常，等待 {wait} 秒後重試")
                     time.sleep(wait)
-
             except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
                 raise RuntimeError("Gemini 回傳格式錯誤：" + str(exc))
-
         print("切換下一個免費模型。")
-
-    raise RuntimeError(
-        "所有免費 Gemini 模型均失敗，不會使用付費服務："
-        + "；".join(errors)
-    )
-
-
+    raise RuntimeError("所有免費 Gemini 模型均失敗，不會使用付費服務：" + "；".join(errors))
 
 def main():
     now_tw = datetime.now(timezone(timedelta(hours=8)))
@@ -221,7 +178,6 @@ def main():
 頻道分析資料：{json.dumps(analytics, ensure_ascii=False)[:8500]}
 新聞與趨勢候選：{json.dumps(headlines, ensure_ascii=False)[:13500]}
 行情資料：{json.dumps(stocks, ensure_ascii=False)[:5500]}
-
 只輸出 JSON：
 {{
  "category":"時事|熱門話題|爆笑短劇|冷知識|股票數據",
@@ -231,13 +187,12 @@ def main():
  "tags":["Shorts","莫名知道"],
  "sources":[{{"name":"來源名稱","url":"必須逐字使用候選資料中的網址","claim":"來源支持的事實"}}],
  "fact_checks":[{{"claim":"具體事實","source_names":["來源A","來源B"]}}],
- "fictional":false,
- "ticker":"",
- "risk_notes":["風險或資料限制"]
+ "fictional":false,"ticker":"","risk_notes":["風險或資料限制"]
 }}
 scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請留言或追蹤。
 """
     draft = ask_gemini(prompt)
+    draft_model_used = MODEL_USED.get("last", MODEL)
     scenes = draft.get("scenes")
     if not isinstance(scenes, list) or not 5 <= len(scenes) <= 6:
         raise RuntimeError("腳本場景格式不合格，停止發布。")
@@ -263,14 +218,13 @@ scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請�
         draft["change_pct"] = market["change_pct"]
         draft["sources"] = [{"name": "Yahoo Finance", "url": market["url"],
                              "claim": "最近交易日收盤價"}]
-        draft["description"] = draft.get("description", "") + ("\n行情來源：Yahoo Finance；資料可能延遲，僅供資訊參考，"
-                                 "不構成投資建議。")
+        draft["description"] = draft.get("description", "") + (
+            "\n行情來源：Yahoo Finance；資料可能延遲，僅供資訊參考，不構成投資建議。")
     elif category == "爆笑短劇":
         if draft.get("fictional") is not True:
             raise RuntimeError("爆笑短劇未標示虛構，停止發布。")
     else:
-        source_domains = set()
-        source_names = set()
+        source_names, source_domains = set(), set()
         for source in draft.get("sources", []):
             source_names.add(source.get("name", ""))
             match = next((x for x in headlines if source.get("url") in
@@ -292,14 +246,15 @@ scenes 必須有 5 至 6 段，第一段就是吸睛開場，最後一段邀請�
 待審腳本：{json.dumps(draft, ensure_ascii=False)[:9000]}
 """
     review = ask_gemini(review_prompt)
+    review_model_used = MODEL_USED.get("last", MODEL)
     if review.get("approved") is not True:
         raise RuntimeError("第二輪事實/合規查核未通過，今天不發布：" +
                            json.dumps(review.get("issues", []), ensure_ascii=False)[:800])
 
     draft["date"] = today
     draft["verification"] = {
-        "draft_model": MODEL, "review_model": MODEL, "review_passed": True,
-        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "draft_model": draft_model_used, "review_model": review_model_used,
+        "review_passed": True, "checked_at": datetime.now(timezone.utc).isoformat(),
         "checked_claims": review.get("checked_claims", []),
         "compliance": review.get("compliance", "")
     }

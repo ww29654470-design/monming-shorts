@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # 莫名知道 v2：自製動態圖形 Shorts，無搬運素材
-import os, math, json, subprocess, shutil
+import os, math, json, subprocess
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 720, 1280, 24
@@ -59,7 +59,6 @@ def draw_chart(draw, values, y0=760):
 def frame(t, duration):
     im = Image.new("RGB", (W, H), (8, 15, 34))
     d = ImageDraw.Draw(im)
-    # 自製動態裝飾
     for i in range(9):
         x = int((i*111 + t*(28+i*4)) % (W+100))-50
         y = int(180 + (i%4)*240 + 24*math.sin(t*1.2+i))
@@ -69,7 +68,6 @@ def frame(t, duration):
     d.text((72, 75), "莫名知道  •  每天多懂一點", font=font(25), fill=(125,220,255))
     d.rounded_rectangle((72, 125, 648, 136), radius=5, fill=(35,48,75))
     d.rounded_rectangle((72, 125, 72+int(576*t/duration), 136), radius=5, fill=(70,205,220))
-
     scenes = content["scenes"]
     idx = min(len(scenes)-1, int(t / duration * len(scenes)))
     scene = scenes[idx]
@@ -78,21 +76,17 @@ def frame(t, duration):
     title = content.get("title", "")
     d.text((72, 190), f"{content.get('category','知識')}  |  {idx+1}/{len(scenes)}",
            font=font(22), fill=(150,205,230))
-    hf = font(48)
-    y = 330
+    hf, y = font(48), 330
     for line in wrap(d, title, hf, 540)[:2]:
         box = d.textbbox((0,0), line, font=hf)
         d.text(((W-(box[2]-box[0]))/2, y), line, font=hf,
                fill=(255,225,125), stroke_width=2, stroke_fill=(15,25,45))
         y += 70
-    bf = font(39)
-    y = 500
+    bf, y = font(39), 500
     for line in wrap(d, text, bf, 540)[:4]:
         box = d.textbbox((0,0), line, font=bf)
-        d.text(((W-(box[2]-box[0]))/2, y), line, font=bf,
-               fill=(245,248,255))
+        d.text(((W-(box[2]-box[0]))/2, y), line, font=bf, fill=(245,248,255))
         y += 62
-
     if content.get("category") == "股票數據" and idx >= 2:
         draw_chart(d, content.get("chart_values", []), 760)
         d.text((75, 1110), "非投資建議｜行情可能延遲", font=font(21), fill=(255,190,140))
