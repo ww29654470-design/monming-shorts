@@ -106,8 +106,18 @@ def get_channel_analytics():
 
 
 def ask_gemini(prompt):
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           + MODEL + ":generateContent?key=" + urllib.parse.quote(API_KEY))
+    
+FREE_FALLBACK_MODELS = [
+    "gemini-3.1-flash-lite",
+]
+
+MODEL_USED = {}
+
+def ask_gemini(prompt):
+    models = [MODEL] + [
+        m for m in FREE_FALLBACK_MODELS if m != MODEL
+    ]
+
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -116,40 +126,77 @@ def ask_gemini(prompt):
             "maxOutputTokens": 2200
         }
     }
-    request = urllib.request.Request(
-        url, data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
 
-    for attempt in range(1, 6):
-        try:
-            with urllib.request.urlopen(request, timeout=90) as response:
-                result = json.loads(response.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as exc:
-            if exc.code not in (408, 429, 500, 502, 503, 504):
-                raise RuntimeError(
-                    "Gemini API 錯誤：" + str(exc)[:350])
-            if attempt == 5:
-                raise RuntimeError(
-                    "Gemini 免費 API 重試 5 次仍失敗：" + str(exc)[:350])
-            wait = min(30 * (2 ** (attempt - 1)), 120)
-            print(f"Gemini 暫時不可用（HTTP {exc.code}），"
-                  f"{wait} 秒後重試，第 {attempt}/5 次")
-            time.sleep(wait)
-        except (urllib.error.URLError, TimeoutError) as exc:
-            if attempt == 5:
-                raise RuntimeError(
-                    "Gemini API 重試 5 次仍失敗：" + str(exc)[:350])
-            wait = min(30 * (2 ** (attempt - 1)), 120)
-            print(f"Gemini 網路暫時異常，{wait} 秒後重試")
-            time.sleep(wait)
+    errors = []
 
-    try:
-        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-        return json.loads(text)
-    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-        raise RuntimeError("Gemini 回傳內容格式不正確：" + str(exc))
+    for model in models:
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            + model + ":generateContent?key="
+            + urllib.parse.quote(API_KEY)
+        )
+
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+
+        for attempt in range(1, 4):
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response:
+                    result = json.loads(response.read().decode("utf-8"))
+
+                text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+
+                parsed = json.loads(text)
+                MODEL_USED["last"] = model
+                print("成功使用 Gemini 模型：" + model)
+                return parsed
+
+            except urllib.error.HTTPError as exc:
+                errors.append(model + ": HTTP " + str(exc.code))
+
+                if exc.code in (401, 403):
+                    raise RuntimeError(
+                        "Gemini API 金鑰或權限錯誤：" + str(exc)
+                    )
+
+                if exc.code == 404:
+                    print(model + " 不可用，切換備用模型。")
+                    break
+
+                if exc.code not in (408, 429, 500, 502, 503, 504):
+                    break
+
+                if attempt < 3:
+                    wait = 20 * (2 ** (attempt - 1))
+                    print(
+                        f"{model} 暫時失敗，等待 {wait} 秒，"
+                        f"第 {attempt}/3 次"
+                    )
+                    time.sleep(wait)
+
+            except (urllib.error.URLError, TimeoutError) as exc:
+                errors.append(model + ": " + str(exc)[:150])
+
+                if attempt < 3:
+                    wait = 20 * (2 ** (attempt - 1))
+                    print(f"網路異常，等待 {wait} 秒後重試")
+                    time.sleep(wait)
+
+            except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+                raise RuntimeError("Gemini 回傳格式錯誤：" + str(exc))
+
+        print("切換下一個免費模型。")
+
+    raise RuntimeError(
+        "所有免費 Gemini 模型均失敗，不會使用付費服務："
+        + "；".join(errors)
+    )
+
 
 
 def main():
