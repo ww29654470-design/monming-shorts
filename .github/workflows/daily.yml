@@ -9,6 +9,7 @@ on:
 jobs:
   make-video:
     runs-on: ubuntu-latest
+
     steps:
       - name: Get source code
         uses: actions/checkout@v4
@@ -20,6 +21,8 @@ jobs:
           pip install pillow
 
       - name: Generate animated Shorts
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           mkdir -p output
           python3 make_video.py
@@ -28,7 +31,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: moming-shorts
-          path: output/*.mp4
+          path: output/*
           if-no-files-found: error
 
       - name: Upload video to Google Drive
@@ -76,4 +79,3 @@ jobs:
 
               print("已送到 Google Drive：" + filename)
           PY
-
