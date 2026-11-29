@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # 莫名知道 v2：免費 RSS 研究 + Gemini 腳本 + 第二輪查核
-import os, re, json, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+import os, re, json, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 from email.utils import parsedate_to_datetime
 from html import unescape
