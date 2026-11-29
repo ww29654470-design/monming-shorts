@@ -20,6 +20,16 @@ jobs:
           sudo apt-get install -y ffmpeg python3-pip fonts-noto-cjk
           pip install pillow
 
+      - name: Research and verify content
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.8-flash
+          DRIVE_UPLOAD_URL: ${{ secrets.DRIVE_UPLOAD_URL }}
+          DRIVE_UPLOAD_TOKEN: ${{ secrets.DRIVE_UPLOAD_TOKEN }}
+        run: |
+          mkdir -p output
+          python3 research.py
+
       - name: Generate animated Shorts
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
