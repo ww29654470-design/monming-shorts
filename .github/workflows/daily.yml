@@ -41,9 +41,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: moming-shorts
-          path: output/*
-          if-no-files-found: error
-
+          path: |
+            output/*.mp4
+            output/*.json
+          if-no-files-found: error 
+          
       - name: Upload video to Google Drive
         env:
           DRIVE_UPLOAD_URL: ${{ secrets.DRIVE_UPLOAD_URL }}
